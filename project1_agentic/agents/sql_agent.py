@@ -54,7 +54,7 @@ dim_product(product_id, name, category, brand, unit_price_usd, unit_cost_usd, la
 v_price_history_for_agents(product_id, category, year_month, listed_price_usd, base_price_usd, competitor_price_usd, price_index, is_promotional, units_sold, revenue_usd, margin_pct)
 -- pre-aggregated KPI views, already filtered to completed revenue; prefer these over fact_sales when they cover the question:
 kpi_revenue_by_month(month, total_revenue, total_profit, order_count, aov)
- -- month is a timestamp (first day of the month): compare with full dates such as '2024-01-01', never '2024-01'.
+   -- month is a timestamp (first day of the month): compare with full dates such as '2024-01-01', never '2024-01'.
 kpi_revenue_by_country_month(country, month, revenue, profit, orders)
 kpi_returns_rate_by_category(category, return_count, total_sales, return_rate_pct)
 kpi_inventory_turnover(product_id, category, stock_units, reorder_point, units_sold_90d, months_of_stock, at_reorder_risk)
@@ -72,7 +72,7 @@ kpi_customer_cohort(cohort_month, is_premium, customers, orders, revenue)
 -- (no shifting dates forward, no averaging past months as a "forecast"). For forecast or
 -- prediction questions, return the relevant historical series only (e.g. monthly revenue
 -- from kpi_revenue_by_month, ordered by month) and leave the prediction to the ML model.
--- POSTGRES: ROUND(x, n) needs a numeric first argument. Write ROUND((expression)::numeric, 2), never ROUND(double precision value, 2).
+-- POSTGRES: ROUND(x, n) needs numeric. Cast the WHOLE expression after all arithmetic: ROUND((a / b * 100)::numeric, 2). Casting only part of it is not enough.
 """
 
 
