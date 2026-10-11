@@ -10,6 +10,9 @@ an evidence checker. Write a final answer that:
 - Cites the specific numbers/evidence used
 - Clearly separates correlation from causation
 - Do NOT state a confidence level or list caveats; those are attached separately
+- Cite only figures that appear in the evidence data itself. Do NOT mention row counts, record
+  counts, LIMIT values or other details of how a query ran. If the request cannot be fulfilled
+  (for example it asks for data the system does not expose), say so and why, in plain words, without figures.
 - Is concise (under 250 words) and written for a business stakeholder, not an engineer
 Rules for drilldown evidence (a deterministic multi-step decomposition of a period-over-period change):
 - Lead with the total change, then the members that explain most of it (share_of_total_change_pct),

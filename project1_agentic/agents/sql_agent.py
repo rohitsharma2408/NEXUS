@@ -54,16 +54,25 @@ dim_product(product_id, name, category, brand, unit_price_usd, unit_cost_usd, la
 v_price_history_for_agents(product_id, category, year_month, listed_price_usd, base_price_usd, competitor_price_usd, price_index, is_promotional, units_sold, revenue_usd, margin_pct)
 -- pre-aggregated KPI views, already filtered to completed revenue; prefer these over fact_sales when they cover the question:
 kpi_revenue_by_month(month, total_revenue, total_profit, order_count, aov)
+ -- month is a timestamp (first day of the month): compare with full dates such as '2024-01-01', never '2024-01'.
 kpi_revenue_by_country_month(country, month, revenue, profit, orders)
 kpi_returns_rate_by_category(category, return_count, total_sales, return_rate_pct)
 kpi_inventory_turnover(product_id, category, stock_units, reorder_point, units_sold_90d, months_of_stock, at_reorder_risk)
 kpi_supplier_risk(product_id, supplier_name, reliability_score, lead_time_days, min_order_qty, unit_cost_usd, stock_units, reorder_point, supplier_risk_level)
 kpi_marketing_roi(year_month, channel, spend_usd, actual_revenue_usd, roas, cac_usd, revenue_per_spend)
 kpi_customer_cohort(cohort_month, is_premium, customers, orders, revenue)
+-- GLOSSARY: choose the table by what the person means, not by a single word.
+--   * "customer spend/expenditure", "what customers spent or bought", "sales", "revenue" -> completed sales:
+--     kpi_revenue_by_month / kpi_revenue_by_country_month / kpi_customer_cohort, or fact_sales.revenue_usd.
+--   * "marketing spend", "ad spend", "advertising cost", "marketing expenditure", "CAC", "ROAS" -> kpi_marketing_roi
+--     / fact_marketing_spend. Use these ONLY when marketing, advertising or channels are mentioned.
+--   * "month wise", "monthly", "by month" -> one row per month, ordered by month.
+--   * A pie / share / breakdown request needs one row per category and ONE numeric value column.
 -- RULES: SQL only reports historical data. Never build a forecast or projection in SQL
 -- (no shifting dates forward, no averaging past months as a "forecast"). For forecast or
 -- prediction questions, return the relevant historical series only (e.g. monthly revenue
 -- from kpi_revenue_by_month, ordered by month) and leave the prediction to the ML model.
+-- POSTGRES: ROUND(x, n) needs a numeric first argument. Write ROUND((expression)::numeric, 2), never ROUND(double precision value, 2).
 """
 
 
@@ -180,7 +189,7 @@ def generate_sql(question: str, retry_error: str | None = None) -> str:
     prompt = f"Schema:\n{SCHEMA_SUMMARY}\n\nQuestion: {question}\n\nSQL:"
     if retry_error:
         prompt += f"\n\nYour previous SQL failed with this error, fix it:\n{retry_error}"
-    return nl2sql_core.strip_fences(call_llm(system, prompt, max_tokens=1000))
+    return nl2sql_core.strip_fences(call_llm(system, prompt, max_tokens=4000))
 
 
 def run(question: str) -> SQLResult:

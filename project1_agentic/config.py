@@ -22,6 +22,8 @@ SQL_ROW_LIMIT = int(os.environ.get("SQL_ROW_LIMIT", "500"))
 SQL_TIMEOUT_MS = int(os.environ.get("SQL_TIMEOUT_MS", "5000"))
 
 RATE_LIMIT_MARKERS = ("429", "rate limit", "quota", "resource_exhausted")
+LLM_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL", "0"))  # seconds between LLM calls; 0 = off
+_last_call = [0.0]
 
 
 def _call_provider(provider: str, model: str, system: str, prompt: str, max_tokens: int) -> str:
@@ -78,7 +80,7 @@ def _call_provider(provider: str, model: str, system: str, prompt: str, max_toke
         gm = genai.GenerativeModel(model_name=model, system_instruction=system)
         resp = gm.generate_content(
             prompt,
-            generation_config=genai.types.GenerationConfig(max_output_tokens=max_tokens),
+            generation_config=genai.types.GenerationConfig(max_output_tokens=max_tokens, temperature=0),
         )
         return resp.text
     else:
@@ -93,6 +95,11 @@ def _is_rate_limit_error(e: Exception) -> bool:
 def call_llm(system: str, prompt: str, max_tokens: int = 1500) -> str:
     """Thin wrapper so agents don't care which provider is configured. Falls back to
     LLM_FALLBACK_PROVIDER automatically on a rate-limit/quota error, if one is configured."""
+    if LLM_MIN_INTERVAL:
+        wait = LLM_MIN_INTERVAL - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
     try:
         return _call_provider(LLM_PROVIDER, LLM_MODEL, system, prompt, max_tokens)
     except Exception as e:
