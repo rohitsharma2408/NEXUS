@@ -125,14 +125,14 @@ def _needs_change_drilldown(question: str) -> bool:
     import re
 
     q = question.lower()
-    asks_why = bool(re.search(r"\b(why|explain|investigate|drivers?|causes?)\\b", q))
+    asks_why = bool(re.search(r"\b(why|explain|investigate|drivers?|causes?)\b", q))
     describes_change = bool(re.search(
         r"\b(change|changed|fall|fell|drop|dropped|declin\w*|increase\w*|"
-        r"rise|rose|spike\w*|shift\w*|moved|variance|differ\w*)\\b", q
+        r"rise|rose|spike\w*|shift\w*|moved|variance|differ\w*)\b", q
     ))
     names_metric = bool(re.search(
         r"\b(revenue|sales|orders|returns|profit|margin|churn|demand|"
-        r"customers?|transactions?|units?)\\b", q
+        r"customers?|transactions?|units?)\b", q
     ))
     return asks_why and describes_change and names_metric
 
