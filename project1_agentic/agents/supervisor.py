@@ -28,31 +28,55 @@ import audit
 import pii
 from config import call_llm
 
-INTENT_SYSTEM = """Classify a business question into a JSON object:
+INTENT_SYSTEM = """Classify the user's request into exactly one JSON object:
 {"needs_sql": bool, "needs_ml": bool, "ml_type": "forecast"|"churn"|"anomaly"|"supplier_risk"|null,
  "needs_rag": bool}
-needs_sql is almost always true. needs_ml is true if the question is about predictions, risk,
-churn, or unusual/anomalous patterns. needs_rag is true if the question could be explained by a
-policy, promotion, or operational document (e.g. "why did X change"). Return ONLY the JSON."""
+Route to SQL only when the user asks about facts, metrics, records, aggregations, comparisons,
+or trends in the connected business warehouse. Route to ML only for a prediction, forecast,
+churn, anomaly, or supplier-risk request; set ml_type to the matching supported value.
+Route to RAG only when answering requires policies, reports, or operational documents.
+A request for general knowledge, explanation, writing, coding, or conversation does NOT need
+SQL, ML, or RAG unless it explicitly asks to use connected business data or documents.
+A "why did metric X change" question may need SQL and RAG. Do not infer a prediction request
+from a question that merely asks for an explanation. Return only valid JSON; all three needs_*
+fields must be booleans and ml_type must be null unless needs_ml is true."""
 
 
 @dataclass
 class RouteDecision:
-    needs_sql: bool = True
+    needs_sql: bool = False
     needs_ml: bool = False
     ml_type: str | None = None
     needs_rag: bool = False
 
 
 def classify(question: str) -> RouteDecision:
+    """Classify tool needs; malformed/failed classification must not trigger data access."""
     import json
-    raw = call_llm(INTENT_SYSTEM, question, max_tokens=200)
+
     try:
+        raw = call_llm(INTENT_SYSTEM, question, max_tokens=200)
         data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("classifier output must be a JSON object")
+        allowed = {"needs_sql", "needs_ml", "ml_type", "needs_rag"}
+        if set(data) - allowed:
+            raise ValueError("classifier returned unknown fields")
+        for key in ("needs_sql", "needs_ml", "needs_rag"):
+            if key not in data or not isinstance(data[key], bool):
+                raise ValueError(f"{key} must be a boolean")
+        ml_type = data.get("ml_type")
+        if data["needs_ml"]:
+            if ml_type not in _ML_FUNCS:
+                raise ValueError("unsupported or missing ML task")
+        elif ml_type is not None:
+            raise ValueError("ml_type must be null when needs_ml is false")
         return RouteDecision(**data)
-    except Exception:
-        # Fail safe: always run SQL at minimum.
-        return RouteDecision(needs_sql=True, needs_ml=False, ml_type=None, needs_rag=False)
+    except Exception as exc:
+        # Fail closed: never access warehouse/models/documents on an uncertain route.
+        audit.log_event("routing_error", question, status="fallback_no_tools",
+                        reason=str(exc)[:200])
+        return RouteDecision(needs_sql=False, needs_ml=False, ml_type=None, needs_rag=False)
 
 
 # ------------------------------------------------------------------ shared step functions
@@ -96,8 +120,27 @@ def step_rag(question: str, decision: RouteDecision):
         return rag_agent.RAGResult(chunks=[])
 
 
+def _needs_change_drilldown(question: str) -> bool:
+    """Cheap deterministic gate: only invoke the multi-query playbook for explicit change analysis."""
+    import re
+
+    q = question.lower()
+    asks_why = bool(re.search(r"\b(why|explain|investigate|drivers?|causes?)\b", q))
+    describes_change = bool(re.search(
+        r"\b(change|changed|fall|fell|drop|dropped|declin\w*|increase\w*|"
+        r"rise|rose|spike\w*|shift\w*|moved|variance|differ\w*)\b", q
+    ))
+    names_metric = bool(re.search(
+        r"\b(revenue|sales|orders|returns|profit|margin|churn|demand|"
+        r"customers?|transactions?|units?)\b", q
+    ))
+    return asks_why and describes_change and names_metric
+
+
 def step_drilldown(question: str) -> dict:
-    """Multi-step 'why did X change between two periods' decomposition; {} if not that kind of question."""
+    """Run the multi-query playbook only for explicit metric-change investigations."""
+    if not _needs_change_drilldown(question):
+        return {}
     try:
         res = investigation_playbook.investigate_change(question)
     except Exception as e:                       # a failed drill-down must never block the answer

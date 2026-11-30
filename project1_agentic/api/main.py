@@ -1,19 +1,20 @@
+import logging
 import sys
 from pathlib import Path
 
 import os
 
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agents"))
 
-# Import via the bare module names (agents/ is on sys.path) — the same names the agents use between
-# themselves. `from agents import audit` would load a SECOND copy of the module, with its own
-# request-context variables, and the actor header set here would never reach the agents' log calls.
+# Import via the bare module names (agents/ is on sys.path) to preserve shared audit context.
 import audit  # noqa: E402
 import supervisor  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="NEXUS Agentic AI Layer",
@@ -26,12 +27,13 @@ app = FastAPI(
 def _init_audit():
     try:
         audit.ensure_schema()
-    except Exception as e:  # the API must still start; events then go to the fallback file
-        print(f"[audit] could not initialise audit table: {e}")
+    except Exception:
+        # Do not print connection strings or driver details into deployment logs.
+        logger.exception("Audit schema initialisation failed; fallback logging will be used")
 
 
 class InvestigateRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=8000)
 
 
 class InvestigateResponse(BaseModel):
@@ -46,18 +48,24 @@ class InvestigateResponse(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    # Liveness only. Production readiness must separately validate dependencies.
+    return {"status": "ok", "check": "liveness"}
 
 
 @app.post("/investigate", response_model=InvestigateResponse)
 def investigate(req: InvestigateRequest, x_actor: str | None = Header(default=None)):
-    if not req.question or not req.question.strip():
+    if not req.question.strip():
         raise HTTPException(status_code=400, detail="question must not be empty")
     audit.begin_request(x_actor)
     try:
         result = supervisor.investigate(req.question)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        # Keep stack traces in server logs; never return internal exception details to clients.
+        logger.exception("Investigation failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Investigation failed. Check the server logs using the request timestamp.",
+        ) from None
     return result
 
 
